@@ -253,45 +253,46 @@ mod_search_path = function (caller) {
     )
 }
 
-#' Installed modules related functions
+#' \code{baler_mod_search_path} returns the character vector of directories
+#' where modules installed by \code{baler} are searched for.
 #'
-#' \code{crr_mod_search_path} returns the character vector of paths where module
-#' code can be located and will be found by \pkg{box}.
+#' @details
+#' \code{baler_mod_search_path} picks a single modules directory:
+#' \enumerate{
+#'  \item If the environment variable \env{BALER_LIB} is set, that directory is
+#'      used instead of the global one. This lets \code{baler} point \pkg{box}
+#'      at the modules of a virtual environment.
+#'  \item Otherwise, the global directory \file{.baler/modules} in the user's
+#'      home directory is used (\env{USERPROFILE} on Windows, \env{HOME}
+#'      elsewhere).
+#' }
+#' If the chosen directory does not exist, the search path is empty and no
+#' module is treated as installed by \code{baler}.
 #'
-#' @note The search paths are ordered from highest to lowest priority.
-#' The current module’s path always has the lowest priority.
-#'
-#' There are two ways of modifying the module search path: by default,
-#' \code{getOption('box.path')} specifies the search path as a character vector.
-#' Users can override its value by separately setting the environment variable
-#' \env{R_BOX_PATH} to one or more paths, separated by the platform’s path
-#' separator (\dQuote{:} on UNIX-like systems, \dQuote{;} on Windows).
-#' @keywords internal
-#' @name paths
-crr_mod_search_path = function (caller) {
-    # renv_mod = file.path(getwd(), 'renv', 'carrier')
-    # renv_paths = if (dir.exists(renv_mod)) renv_mod else character(0L)
+#' The search path is determined the first time it is needed and reused for the
+#' rest of the R session. Restart R after changing \env{BALER_LIB}.
+#' @rdname paths
+baler_mod_search_path = function (caller) {
+    if (is.null(baler_cache[['.search_path']])) {
+        lib = Sys.getenv('BALER_LIB')
+        mod_dir = if (nzchar(lib)) {
+            lib
+        } else {
+            file.path(
+                Sys.getenv('USERPROFILE') %||% Sys.getenv('HOME'),
+                '.baler',
+                'modules'
+            )
+        }
 
-    # override_mod = Sys.getenv('CARRIER_LIB')
-    # if (nzchar(override_mod)) {
-    #     return(override_mod)
-    # }
-
-    if (is.null(crr_cache[['.search_path']])) {
-        global_mod = file.path(
-            Sys.getenv('USERPROFILE') %||% Sys.getenv('HOME'),
-            '.baler',
-            'modules'
-        )
-
-        # global_paths = if (dir.exists(global_mod)) global_mod else character(0L)
-        # c(renv_paths, global_paths)
-        # global_paths
-
-        crr_cache[['.search_path']] = if (dir.exists(global_mod)) global_mod else character(0L)
+        baler_cache[['.search_path']] = if (dir.exists(mod_dir)) {
+            mod_dir
+        } else {
+            character(0L)
+        }
     }
 
-    crr_cache[['.search_path']]
+    baler_cache[['.search_path']]
 }
 
 #' \code{calling_mod_path} determines the path of the module code that is

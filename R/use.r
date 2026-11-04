@@ -9,6 +9,7 @@
 #' @usage \special{box::use(alias = pkg, \dots)}
 #' @usage \special{box::use(prefix/mod[attach_list], \dots)}
 #' @usage \special{box::use(pkg[attach_list], \dots)}
+#' @usage \special{box::use(lazy(declaration), \dots)}
 #'
 #' @param prefix/mod a qualified module name
 #' @param pkg a package name
@@ -83,6 +84,15 @@
 #' \code{fun<-}) must be \emph{attached} to be usable, because \R syntactically
 #' does not allow assignment calls where the left-hand side of the assignment
 #' contains \code{$}.
+#'
+#' @section Lazy imports:
+#' Wrapping a declaration in \code{lazy()}, as in \code{lazy(pkg)},
+#' \code{alias = lazy(prefix/mod)} or \code{lazy(pkg[attach_list])}, delays
+#' loading until one of its names is first used. The target is still located
+#' and checked when \code{box::use} is called, so a typo fails immediately, but
+#' module \code{.on_load} hooks only run at first use. \code{lazy()} must be
+#' the outermost call of its declaration, and \code{attach_list} cannot contain
+#' \code{\dots}. \code{lazy} is only a marker: calling it directly is an error.
 #'
 #' @section Export specification:
 #'
@@ -245,6 +255,13 @@ use = function (...) {
     invisible()
 }
 
+# #' @usage NULL
+# #' @rdname use
+# #' @export
+# lazy = function (mod) {
+#     throw('lazy() can only be used inside a declaration of box::use()')
+# }
+
 #' Import a module or package
 #'
 #' Actual implementation of the import process
@@ -256,6 +273,23 @@ use = function (...) {
 #'
 #' \code{load_and_register} performs the loading, attaching and exporting of a
 #' module identified by its spec and info.
+#'
+#' \code{lazy_import} imports a use declaration that is marked as lazy
+#' (wrapped in \code{lazy()}). The declaration is parsed and located as usual,
+#' but the module or package is not loaded until an imported name is first used:
+#' the alias, if the declaration creates one, and each name in the attach list
+#' are bound to promises that call \code{lazy_exports}. All promises of one
+#' declaration share a single load.
+#'
+#' \code{check_lazy_target} runs when a lazy import is declared. It makes sure
+#' that the target can be loaded later, without loading it now, so that a typo
+#' fails at the \code{use} call instead of at first use. Modules are already
+#' checked when they are located; packages are not, so they are checked here.
+#'
+#' \code{lazy_exports} performs the work that \code{lazy_import} defers: it
+#' loads the module or package, registers the import, builds the export
+#' environment and returns it. Unlike \code{export_and_attach}, it does not
+#' assign the alias itself, since the promise already is the alias binding.
 #'
 #' \code{register_as_import} registers a \code{use} declaration in the calling
 #' module so that it can be found later on, if the declaration is reexported by
@@ -302,6 +336,11 @@ use = function (...) {
 #' import chain), \code{load_and_register} earmarks the module for deferred
 #' registration and holds off on attaching and exporting for now, since not all
 #' its names are available yet.
+#' @note Lazy imports are parsed when \code{use} is called, and modules are
+#' located then, but loading, registration, module hooks and locking happen when
+#' the alias is first used. An error raised while loading therefore appears at
+#' first use, not at the \code{use} call. A lazy import that is used while its
+#' module is still being loaded (a cyclic import) is not handled yet.
 #' @keywords internal
 #' @name importing
 use_one = function (declaration, alias, caller, use_call) {
@@ -311,7 +350,11 @@ use_one = function (declaration, alias, caller, use_call) {
     rethrow_on_error({
         spec = parse_spec(declaration, alias)
         info = find_mod(spec, caller)
-        load_and_register(spec, info, caller)
+        if (spec$lazy) {
+            lazy_import(spec, info, caller)
+        } else {
+            load_and_register(spec, info, caller)
+        }
     }, call = use_call)
 }
 
@@ -337,6 +380,68 @@ load_and_register = function (spec, info, caller) {
     }
 
     export_and_attach(spec, info, mod_ns, caller)
+}
+
+#' @rdname importing
+lazy_import = function (spec, info, caller) {
+    force(info)
+    force(caller)
+    check_lazy_target(info)
+
+    exports_cache = new.env()
+    import_when_used = function () {
+        if (is.null(exports_cache$exports)) {
+            mod_exports = lazy_exports(spec, info, caller)
+            attach_list(spec, names(mod_exports))
+            exports_cache$exports = mod_exports
+        }
+        exports_cache$exports
+    }
+
+    # Same condition as in `assign_alias`
+    if (is.null(spec$attach) || spec$explicit) {
+        bind_attached(spec$alias, export_name = NULL, import_env = caller, import_when_used = import_when_used)
+    }
+
+    if (! is.null(spec$attach)) {
+        import_env = find_import_env(caller, spec, info, mod_ns = NULL)
+
+        for (i in seq_along(spec$attach)) {
+            bind_attached(names(spec$attach)[i], spec$attach[[i]], import_env, import_when_used)
+        }
+    }
+}
+
+#' @rdname importing
+check_lazy_target = function (info) {
+    UseMethod('check_lazy_target')
+}
+
+`check_lazy_target.box$mod_info` = function (info) {}
+
+`check_lazy_target.box$pkg_info` = function (info) {
+    pkg = info$name
+    is_available = ! is.null(base::.getNamespace(pkg)) ||
+        length(find.package(pkg, quiet = TRUE)) > 0L
+    if (! is_available) {
+        throw('there is no package called {pkg;"}')
+    }
+}
+
+bind_attached = function (alias, export_name, import_env, import_when_used) {
+    force(alias)
+    force(export_name)
+
+    promise = function () {
+        mod_exports = import_when_used()
+        if (is.null(export_name)) {
+            mod_exports
+        } else {
+            env_get(mod_exports, export_name)
+        }
+    }
+
+    delayedAssign(alias, promise(), assign.env = import_env)
 }
 
 #' @param mod_ns the module namespace environment of the newly loaded module
@@ -386,6 +491,21 @@ export_and_attach = function (spec, info, mod_ns, caller) {
 
     assign_alias(spec, mod_exports, caller)
     attach_to_caller(spec, info, mod_exports, mod_ns, caller)
+}
+
+#' @return \code{lazy_exports} returns the export environment of the loaded
+#' module or package.
+#' @rdname importing
+lazy_exports = function (spec, info, caller) {
+    ret = load_mod(info)
+    mod_ns = ret$mod_ns
+    on.exit(lock_all_environments(ret$is_apex))
+    register_as_import(spec, info, mod_ns, caller)
+
+    finalize_deferred(info)
+    mod_exports = mod_exports(info, spec, mod_ns)
+    defer_locking(mod_exports)
+    mod_exports
 }
 
 #' @rdname importing

@@ -24,13 +24,13 @@ pkg_info = function (spec) {
     structure(list(name = spec$name), class = c('box$pkg_info', 'box$info'))
 }
 
-#' A \code{pkg_info} represents an existing, installed modules by `carrier`.
+#' A \code{baler_info} represents an existing module installed by `baler`.
 #' @keywords internal
 #' @name info
-crr_info = function (spec, inst_mod_path) {
+baler_info = function (spec, inst_mod_path) {
     structure(
         list(name = spec$name, inst_mod_path = inst_mod_path),
-        class = c('box$crr_info', 'box$info')
+        class = c('box$baler_info', 'box$info')
     )
 }
 
@@ -52,7 +52,7 @@ crr_info = function (spec, inst_mod_path) {
 }
 
 #' @export
-`as.character.box$crr_info` = function (x, ...) {
+`as.character.box$baler_info` = function (x, ...) {
     fmt('<mod_info: \x1B[33m{x$name}\x1B[0m at \x1B[33m{x$inst_mod_path}\x1B[0m>')
 }
 
@@ -72,19 +72,11 @@ find_mod = function (spec, caller) {
     pkg_info(spec)
 }
 
-`find_mod.box$crr_spec` = function (spec, caller) {
+`find_mod.box$baler_spec` = function (spec, caller) {
     resolved = attr(spec, 'resolved_info', exact = TRUE)
     if (!is.null(resolved)) return(resolved)
-    find_in_path(spec, crr_mod_search_path(caller))
+    find_in_path(spec, baler_mod_search_path(caller))
 }
-
-# `find_mod.box$crr_spec` = function (spec, caller) {
-#     # NEW: `carrier` acts like `npm` that manages JS libraries
-#     # `box` is able to import the installed modules
-#     # Whether on the global path or the local `.mod/`
-#     info = find_in_path(spec, crr_mod_search_path(caller))
-#     crr_info(spec, info$source_path)
-# }
 
 find_local_mod = function (spec, caller) {
     find_in_path(spec, calling_mod_path(caller))
@@ -103,7 +95,7 @@ find_global_mod = function (spec, caller) {
 #' @param strict whether to throw an error if the module cannot be found.
 #' When \code{FALSE}, a failed lookup returns \code{NULL} instead, for
 #' callers that need to test for existence without treating a miss as fatal
-#' (e.g. \code{crr_spec_parser}'s bare-package check).
+#' (e.g. \code{baler_spec_parser}'s bare-package check).
 #' @return \code{find_in_path} returns a \code{mod_info} that specifies the
 #' module source location, or \code{NULL} if the module was not found and
 #' \code{strict} is \code{FALSE}.
@@ -120,7 +112,7 @@ find_in_path = function (spec, base_paths, strict = TRUE) {
     which_base = which(map_lgl(any, hits))[1L]
 
     if (is.na(which_base)) {
-        if (!strict) return(NULL)
+        if (! strict) return(NULL)
         throw(
             'unable to load module {spec_name(spec);"}; ',
             'not found in {base_paths;"}'

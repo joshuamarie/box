@@ -1,6 +1,8 @@
 # Module/package specification expression grammar as a PEG, approximating the R
 # parse tree:
 #
+# declaration → “lazy” “(” spec “)” /
+#               spec
 # spec        → pkg_name (“[” attach_spec “]”)? !“/” /
 #               mod
 # pkg_name    → name
@@ -15,8 +17,20 @@
 #
 # Note: This is missing the alias declaration, since that is not captured in the
 # AST provided by R. It is instead handled separately.
+# A “lazy(spec)” call marks a lazy import. It is only valid as the outermost
+# call of a declaration, and “...” attach lists are rejected for lazy imports.
 
 #' Parse a mod or pkg spec expression passed to \code{use}
+#'
+#' @details
+#' A declaration wrapped in \code{lazy()} (for example \code{lazy(dplyr)} or
+#' \code{lazy(./mod[a, b])}) marks a lazy import. The wrapper is removed before
+#' the declaration is parsed, so lazy declarations accept the same forms as
+#' ordinary ones, and it is recorded in the \code{lazy} field. An alias goes
+#' outside the wrapper, as in \code{alias = lazy(pkg)}. \code{lazy()} must be
+#' the outermost call of a declaration, takes exactly one unnamed argument, and
+#' cannot be nested. Wildcard attach lists (\code{lazy(pkg[...])}) are rejected,
+#' since the exported names are only known after loading.
 #'
 #' @param expr the mod or pkg spec expression to parse
 #' @param alias the mod or pkg spec alias as a character, or \code{NULL}
@@ -30,36 +44,96 @@
 #'  \item{\code{alias}}{the module or package alias}
 #'  \item{\code{explicit}}{a logical value indicating whether the caller
 #'      provided an explicit alias}
+#'  \item{\code{lazy}}{a logical value indicating whether the caller lazily
+#'      imports the module}
 #' }
+#'
 #' @keywords internal
 #' @name spec
 parse_spec = function (expr, alias) {
-    spec = parse_spec_impl(expr)
+    is_lazy = is_lazy_import(expr)
+    spec = parse_spec_impl(strip_lazy_import(expr))
+    if (is_lazy && anyNA(spec$attach)) {
+        throw('cannot lazily import all names in {expr;"}; list the names or remove lazy()')
+    }
 
     is_pkg = 'pkg' %in% names(spec)
     name = spec[[if (is_pkg) 'pkg' else 'mod']]$name
     root = if (is_pkg) name else spec$mod$prefix[1L]
-    search_paths = crr_mod_search_path(parent.frame())
+    search_paths = baler_mod_search_path(parent.frame())
 
-    # Special imports: packages under `carrier`
-    # It won't hit unless the parsed spec detects
-    # Packages from `carrier`
-    if (crr_root_exists(root, search_paths)) {
-        crr = crr_spec_parser(
+    # Special imports: modules installed by `baler`. This only matches when the
+    # root of the declaration exists in the `baler` search paths.
+    if (baler_root_exists(root, search_paths)) {
+        baler = baler_spec_parser(
             spec = spec,
             root = root,
             name = name,
             prefix = if (is_pkg) '.' else spec$mod$prefix,
             alias = alias,
-            search_paths = search_paths
+            search_paths = search_paths,
+            lazy = is_lazy
         )
 
-        if (!is.null(crr)) return(crr)
+        if (!is.null(baler)) return(baler)
     }
 
-    # Then return from the original
+    # Otherwise, an ordinary module or package is loaded
     spec_type = if (is_pkg) pkg_spec else mod_spec
-    spec_type(spec, alias = alias %||% name, explicit = nzchar(alias))
+    spec_type(spec, alias = alias %||% name, explicit = nzchar(alias), lazy = is_lazy)
+}
+
+#' @return \code{is_lazy_import} returns \code{TRUE} if \code{expr} is a call to
+#' \code{lazy}, and \code{FALSE} otherwise. It does not validate the call.
+#' @rdname spec
+is_lazy_import = function (expr) {
+    is.call(expr) && expr[[1L]] %==% quote(lazy)
+}
+
+#' @return \code{strip_lazy_import} returns the declaration without its
+#' \code{lazy()} wrapper, or unchanged if it has none. It rejects a
+#' \code{lazy()} call that does not have exactly one unnamed argument, and any
+#' \code{lazy()} that is not the outermost call. It must not store \code{expr}
+#' in a local variable, since \code{expr} can be the empty argument of a
+#' declaration such as \code{alias = }, which is reported later by the parser.
+#' @rdname spec
+strip_lazy_import = function (expr) {
+    if (is_lazy_import(expr)) {
+        if (length(expr) != 2L) {
+            throw('expected exactly one declaration in {expr;"}, got {length(expr) - 1L}')
+        }
+        if (nzchar(names(expr)[2L] %||% '')) {
+            throw('cannot give an alias inside {expr;"}; write the alias outside, as in alias = lazy(...)')
+        }
+        if (contains_lazy_import(expr[[2L]])) {
+            throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+        }
+        expr[[2L]]
+    } else if (contains_lazy_import(expr)) {
+        throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+    } else {
+        expr
+    }
+}
+
+#' @return \code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
+#' appears anywhere in the declaration expression \code{expr}. It only descends
+#' into the positions that can hold a spec (the operands of \code{/} and the
+#' first operand of \code{[}), so empty arguments in attach lists are never
+#' touched.
+#' @rdname spec
+contains_lazy_import = function (expr) {
+    if (! is.call(expr)) {
+        FALSE
+    } else if (is_lazy_import(expr)) {
+        TRUE
+    } else if (expr[[1L]] %==% quote(`[`)) {
+        contains_lazy_import(expr[[2L]])
+    } else if (expr[[1L]] %==% quote(`/`)) {
+        contains_lazy_import(expr[[2L]]) || contains_lazy_import(expr[[3L]])
+    } else {
+        FALSE
+    }
 }
 
 #' @param spec named list of information the parser constructed from a given
@@ -82,22 +156,22 @@ pkg_spec = function (spec, ...) {
 
 #' @keywords internal
 #' @name spec
-crr_spec = function (spec, ...) {
-    extra_spec = spec[setdiff(names(spec), 'crr_pkg')]
+baler_spec = function (spec, ...) {
+    extra_spec = spec[setdiff(names(spec), 'baler_pkg')]
     structure(
-        c(spec$crr_pkg, extra_spec, ...),
-        class = c('box$crr_spec', 'box$spec')
+        c(spec$baler_pkg, extra_spec, ...),
+        class = c('box$baler_spec', 'box$spec')
     )
 }
 
 #' @keywords internal
-#' @rdname crr-spec
-crr_cache = new.env(parent = emptyenv())
+#' @rdname baler-spec
+baler_cache = new.env(parent = emptyenv())
 
 #' @keywords internal
-#' @rdname crr-spec
-crr_root_exists = function (root, search_paths) {
-    roots = crr_cache[['.roots']]
+#' @rdname baler-spec
+baler_root_exists = function (root, search_paths) {
+    roots = baler_cache[['.roots']]
     if (is.null(roots)) {
         listed = unlist(lapply(search_paths, list.files, full.names = FALSE))
         names = unique(sub('\\.[^.]*$', '', listed))
@@ -105,71 +179,72 @@ crr_root_exists = function (root, search_paths) {
         for (name in names) {
             roots[[name]] = TRUE
         }
-        crr_cache[['.roots']] = roots
+        baler_cache[['.roots']] = roots
     }
     exists(root, envir = roots, inherits = FALSE)
 }
 
-#' Autonomous `carrier` modules spec parser
+#' Autonomous `baler` modules spec parser
 #'
 #' @details
-#' Loading `carrier` modules is a separate thing while borrows the syntax,
-#' except loading `carrier` modules doesn't allow prefixes (`./`, `../`)
+#' Loading `baler` modules is a separate thing while borrows the syntax,
+#' except loading `baler` modules doesn't allow prefixes (`./`, `../`)
 #'
 #' ``` r
 #' # Good
 #' box::use(
-#'     crr_module,
-#'     crr_module/mod,
-#'     crr_module/mod[fn1, ...],
-#'     cm = crr_module,
+#'     baler_module,
+#'     baler_module/mod,
+#'     baler_module/mod[fn1, ...],
+#'     cm = baler_module,
 #' )
 #'
 #' # Bad
 #' box::use(
-#'     ./crr_module,
-#'     ./crr_module/mod,
-#'     ./crr_module/mod[fn1, ...],
-#'     cm = ./crr_module,
+#'     ./baler_module,
+#'     ./baler_module/mod,
+#'     ./baler_module/mod[fn1, ...],
+#'     cm = ./baler_module,
 #' )
 #' ```
 #'
 #' @keywords internal
-#' @name crr-spec
-crr_spec_parser = function (spec, root, name, prefix, alias, search_paths) {
+#' @name baler-spec
+baler_spec_parser = function (spec, root, name, prefix, alias, search_paths, lazy = FALSE) {
     if ('mod' %in% names(spec) && spec$mod$prefix[1L] %in% c('.', '..')) {
         return(NULL)
     }
 
     name_io = list(
-        crr_pkg = list(name = name),
+        baler_pkg = list(name = name),
         attach = spec$attach,
         alias = alias %||% name,
         explicit = nzchar(alias),
-        prefix = prefix
+        prefix = prefix,
+        lazy = lazy
     )
 
-    # Bare package import (`box::use(crr_module)`):
+    # Bare package import (`box::use(baler_module)`):
     # the root check and the final resolution target the same candidate paths,
     # so resolve once here and carry the result forward instead of stat-ing
     # the same files twice.
     if (identical(prefix, '.') && identical(name, root)) {
-        crr = crr_spec(name_io)
-        info = find_in_path(crr, search_paths, strict = FALSE)
+        baler = baler_spec(name_io)
+        info = find_in_path(baler, search_paths, strict = FALSE)
 
         if (is.null(info)) return(NULL)
 
-        attr(crr, 'resolved_info') = info
-        return(crr)
+        attr(baler, 'resolved_info') = info
+        return(baler)
     }
 
-    # Submodule import (`box::use(crr_module/mod)`):
+    # Submodule import (`box::use(baler_module/mod)`):
     # root and target are different candidate paths, both checks are needed,
-    # keep them separate so a missing submodule still produces the carrier-specific
+    # keep them separate so a missing submodule still produces the baler-specific
     # not-found error instead of silently falling through to ordinary box resolution.
-    root_spec = crr_spec(
+    root_spec = baler_spec(
         list(
-            crr_pkg = list(name = root),
+            baler_pkg = list(name = root),
             attach = NULL,
             alias = root,
             explicit = FALSE,
@@ -179,9 +254,9 @@ crr_spec_parser = function (spec, root, name, prefix, alias, search_paths) {
     candidates = mod_file_candidates(root_spec, search_paths)
     hits = map(file.exists, candidates)
 
-    if (!any(map_lgl(any, hits))) return(NULL)
+    if (! any(map_lgl(any, hits))) return(NULL)
 
-    crr_spec(name_io)
+    baler_spec(name_io)
 }
 
 #' @keywords internal
@@ -201,7 +276,7 @@ spec_name = function (spec) {
 }
 
 #' @export
-`spec_name.box$crr_spec` = function (spec) {
+`spec_name.box$baler_spec` = function (spec) {
     spec$name
 }
 
@@ -239,8 +314,8 @@ spec_name = function (spec) {
     }
 
     mod_or_pkg = function (spec) {
-        if (inherits(spec, 'box$crr_spec')) {
-            fmt('mod_crr(\x1b[4;33m{r_name(spec$prefix)}/{r_name(spec$name)}\x1b[0m)')
+        if (inherits(spec, 'box$baler_spec')) {
+            fmt('mod_baler(\x1b[4;33m{r_name(spec$prefix)}/{r_name(spec$name)}\x1b[0m)')
         } else if (inherits(spec, 'box$mod_spec')) {
             prefix = paste(r_name(spec$prefix), collapse = '/')
             fmt('mod({prefix}/\x1b[4;33m{r_name(spec$name)}\x1b[0m)')
