@@ -52,7 +52,11 @@
 #' @name spec
 parse_spec = function (expr, alias) {
     is_lazy = is_lazy_import(expr)
-    spec = parse_spec_impl(strip_lazy_import(expr))
+    spec = if (is_lazy) {
+        strip_and_parse_lazy_import(expr)
+    } else {
+        parse_spec_impl(expr)
+    }
     if (is_lazy && anyNA(spec$attach)) {
         throw('cannot lazily import all names in {expr;"}; list the names or remove lazy()')
     }
@@ -68,37 +72,56 @@ lazy = function (mod) {
 }
 
 #' @return \code{is_lazy_import} returns \code{TRUE} if \code{expr} is a call to
-#' \code{lazy}, and \code{FALSE} otherwise. It does not validate the call.
+#' \code{lazy}, and \code{FALSE} otherwise.
 #' @rdname spec
 is_lazy_import = function (expr) {
     is.call(expr) && expr[[1L]] %==% quote(lazy)
 }
 
-#' @return \code{strip_lazy_import} returns the declaration without its
-#' \code{lazy()} wrapper, or unchanged if it has none. It rejects a
-#' \code{lazy()} call that does not have exactly one unnamed argument, and any
-#' \code{lazy()} that is not the outermost call. It must not store \code{expr}
-#' in a local variable, since \code{expr} can be the empty argument of a
-#' declaration such as \code{alias = }, which is reported later by the parser.
+#' @return \code{strip_and_parse_lazy_import} strips off \code{lazy()} in the \code{expr}'s 
+#' Abstract Syntax Tree (AST), leaving the expected and valid declared import 
+#' expression only. It rejects a (1) \code{lazy()} call that does not have exactly one 
+#' unnamed argument, and (2) any \code{lazy()} that is not the outermost call. 
+#' 
+#' @section More details for \code{lazy()}: 
+#' Although it is not checked in \code{strip_and_parse_lazy_import()}, calling \code{lazy()} inside
+#' attach list (e.g. \code{dplyr[lazy(starwars)]}) is rejected by \code{parse_spec_impl}
+#' already. 
+#' 
 #' @rdname spec
-strip_lazy_import = function (expr) {
-    if (is_lazy_import(expr)) {
-        if (length(expr) != 2L) {
-            throw('expected exactly one declaration in {expr;"}, got {length(expr) - 1L}')
-        }
-        if (nzchar(names(expr)[2L] %||% '')) {
-            throw('cannot give an alias inside {expr;"}; write the alias outside, as in alias = lazy(...)')
-        }
-        if (contains_lazy_import(expr[[2L]])) {
-            throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
-        }
-        expr[[2L]]
-    } else if (contains_lazy_import(expr)) {
-        throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
-    } else {
-        expr
+strip_and_parse_lazy_import = function (expr) {
+    if (length(expr) > 2L) {
+        throw('expected exactly one declaration in {expr;"}, got {length(expr[-1])}')
     }
+    if (length(expr) < 2L) {
+        throw('got zero declaration inside lazy() call')
+    }
+    if (nzchar(names(expr)[2L] %||% '')) {
+        throw('cannot give an alias inside {expr;"}; write the alias outside, as in alias = lazy(...)')
+    }
+    if (contains_lazy_import(expr[[2L]])) {
+        throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+    }
+    parse_spec_impl(expr[[2L]])
 }
+# strip_lazy_import = function (expr) {
+#     if (is_lazy_import(expr)) {
+#         if (length(expr) != 2L) {
+#             throw('expected exactly one declaration in {expr;"}, got {length(expr) - 1L}')
+#         }
+#         if (nzchar(names(expr)[2L] %||% '')) {
+#             throw('cannot give an alias inside {expr;"}; write the alias outside, as in alias = lazy(...)')
+#         }
+#         if (contains_lazy_import(expr[[2L]])) {
+#             throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+#         }
+#         expr[[2L]]
+#     } else if (contains_lazy_import(expr)) {
+#         throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+#     } else {
+#         expr
+#     }
+# }
 
 #' @return \code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
 #' appears anywhere in the declaration expression \code{expr}. It only descends
@@ -111,13 +134,20 @@ contains_lazy_import = function (expr) {
         FALSE
     } else if (is_lazy_import(expr)) {
         TRUE
-    } else if (expr[[1L]] %==% quote(`[`)) {
-        contains_lazy_import(expr[[2L]])
-    } else if (expr[[1L]] %==% quote(`/`)) {
-        contains_lazy_import(expr[[2L]]) || contains_lazy_import(expr[[3L]])
     } else {
         FALSE
     }
+    # if (! is.call(expr)) {
+    #     FALSE
+    # } else if (is_lazy_import(expr)) {
+    #     TRUE
+    # } else if (expr[[1L]] %==% quote(`[`)) {
+    #     contains_lazy_import(expr[[2L]])
+    # } else if (expr[[1L]] %==% quote(`/`)) {
+    #     contains_lazy_import(expr[[2L]]) || contains_lazy_import(expr[[3L]])
+    # } else {
+    #     FALSE
+    # }
 }
 
 #' @param spec named list of information the parser constructed from a given
