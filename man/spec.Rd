@@ -4,7 +4,7 @@
 \alias{spec}
 \alias{parse_spec}
 \alias{is_lazy_import}
-\alias{strip_lazy_import}
+\alias{strip_and_parse_lazy_import}
 \alias{contains_lazy_import}
 \alias{mod_spec}
 \alias{pkg_spec}
@@ -16,7 +16,7 @@ parse_spec(expr, alias)
 
 is_lazy_import(expr)
 
-strip_lazy_import(expr)
+strip_and_parse_lazy_import(expr)
 
 contains_lazy_import(expr)
 
@@ -55,14 +55,12 @@ about the parsed mod specification. Currently it contains:
 }
 
 \code{is_lazy_import} returns \code{TRUE} if \code{expr} is a call to
-\code{lazy}, and \code{FALSE} otherwise. It does not validate the call.
+\code{lazy}, and \code{FALSE} otherwise.
 
-\code{strip_lazy_import} returns the declaration without its
-\code{lazy()} wrapper, or unchanged if it has none. It rejects a
-\code{lazy()} call that does not have exactly one unnamed argument, and any
-\code{lazy()} that is not the outermost call. It must not store \code{expr}
-in a local variable, since \code{expr} can be the empty argument of a
-declaration such as \code{alias = }, which is reported later by the parser.
+\code{strip_and_parse_lazy_import} strips off \code{lazy()} in the \code{expr}'s 
+Abstract Syntax Tree (AST), leaving the expected and valid declared import 
+expression only. It rejects a (1) \code{lazy()} call that does not have exactly one 
+unnamed argument, and (2) any \code{lazy()} that is not the outermost call.
 
 \code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
 appears anywhere in the declaration expression \code{expr}. It only descends
@@ -83,4 +81,11 @@ the outermost call of a declaration, takes exactly one unnamed argument, and
 cannot be nested. Wildcard attach lists (\code{lazy(pkg[...])}) are rejected,
 since the exported names are only known after loading.
 }
+\section{More details for \code{lazy()}}{
+ 
+Although it is not checked in \code{strip_and_parse_lazy_import()}, calling \code{lazy()} inside
+attach list (e.g. \code{dplyr[lazy(starwars)]}) is rejected by \code{parse_spec_impl}
+already.
+}
+
 \keyword{internal}
