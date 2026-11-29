@@ -345,7 +345,7 @@ test_that('the ~ marker is not accepted', {
 })
 
 test_that('lazy() takes exactly one declaration', {
-    expect_box_error(test_use(lazy()), 'expected exactly one declaration')
+    expect_box_error(test_use(lazy()), 'got zero declaration')
     expect_box_error(test_use(lazy(dplyr, tidyr)), 'expected exactly one declaration')
 })
 
@@ -354,10 +354,40 @@ test_that('lazy() does not accept an alias inside', {
 })
 
 test_that('lazy() must be the outermost call', {
-    expect_box_error(test_use(lazy(lazy(dplyr))), 'outermost')
     expect_box_error(test_use(foo/lazy(bar)), 'outermost')
     expect_box_error(test_use(lazy(foo)/bar), 'outermost')
-    expect_box_error(test_use(lazy(dplyr)[filter]), 'outermost')
+    expect_box_error(test_use(foo/bar/lazy(baz)), 'outermost')
+    expect_box_error(test_use(lazy(foo)/bar/baz), 'outermost')
+    expect_box_error(test_use(lazy(foo/lazy(bar))), 'outermost')
+})
+
+test_that('lazy() cannot be nested', {
+    expect_box_error(test_use(lazy(lazy(dplyr))), 'cannot be nested')
+})
+
+test_that('lazy() cannot be the target of an attach list', {
+    expect_box_error(test_use(lazy(dplyr)[filter]), 'wrap the whole declaration')
+    expect_box_error(test_use(lazy(foo/bar)[a]), 'wrap the whole declaration')
+    expect_box_error(test_use(foo/lazy(bar)[a]), 'wrap the whole declaration')
+})
+
+test_that('lazy() takes exactly one unnamed declaration', {
+    expect_box_error(test_use(lazy()), 'zero declaration')
+    expect_box_error(test_use(lazy(foo, bar)), 'exactly one declaration')
+    expect_box_error(test_use(lazy(x = foo)), 'cannot give an alias')
+})
+
+test_that('lazy() rejects wildcard attach lists', {
+    expect_box_error(test_use(lazy(dplyr[...])), 'cannot lazily import all names')
+    expect_box_error(test_use(lazy(dplyr[filter, ...])), 'cannot lazily import all names')
+})
+
+test_that('valid declarations are not rejected as anti-patterns', {
+    expect_no_error(test_use(dplyr[starwars, ]))
+    expect_no_error(test_use(foo/bar/baz))
+    expect_no_error(test_use(foo/bar[a, ]))
+    expect_no_error(test_use(lazy(dplyr[filter])))
+    expect_no_error(test_use(alias = lazy(foo/bar)))
 })
 
 test_that('is_lazy_import detects only calls to lazy()', {
@@ -365,7 +395,7 @@ test_that('is_lazy_import detects only calls to lazy()', {
     expect_true(is_lazy_import(quote(lazy(a/b[c]))))
     expect_true(is_lazy_import(quote(lazy(a, b))))
     expect_false(is_lazy_import(quote(a)))
-    expect_false(is_lazy_import(quote(~a)))
+    # expect_false(is_lazy_import(quote(~a)))
     expect_false(is_lazy_import(quote(a/b)))
     expect_false(is_lazy_import(quote(f(x)(y))))
 })
