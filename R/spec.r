@@ -51,6 +51,7 @@
 #' @keywords internal
 #' @name spec
 parse_spec = function (expr, alias) {
+    throw_unusual_lazy_import(expr)
     is_lazy = is_lazy_import(expr)
     spec = if (is_lazy) {
         strip_and_parse_lazy_import(expr)
@@ -99,9 +100,10 @@ strip_and_parse_lazy_import = function (expr) {
     if (nzchar(names(expr)[2L] %||% '')) {
         throw('cannot give an alias inside {expr;"}; write the alias outside, as in alias = lazy(...)')
     }
-    if (contains_lazy_import(expr[[2L]])) {
-        throw('lazy() must be the outermost call of a declaration, found in {expr;"}')
+    if (is_lazy_import(expr[[2L]])) {
+        throw('lazy() cannot be nested, found in {expr;"}')
     }
+    throw_unusual_lazy_import(expr[[2L]])
     parse_spec_impl(expr[[2L]])
 }
 # strip_lazy_import = function (expr) {
@@ -123,32 +125,64 @@ strip_and_parse_lazy_import = function (expr) {
 #     }
 # }
 
-#' @return \code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
-#' appears anywhere in the declaration expression \code{expr}. It only descends
-#' into the positions that can hold a spec (the operands of \code{/} and the
-#' first operand of \code{[}), so empty arguments in attach lists are never
-#' touched.
+#' @return \code{throw_unusual_lazy_import} throws an error against detected unusual 
+#' declared import expression \code{expr} or anti-patterns. It only descends into the 
+#' positions that can hold a spec. Here are the list of anti-patterns to be detected by
+#' this function: 
+#' \describe{
+#' \item{\code{lazy(name)[attach_list]}}
+#' \item{\code{lazy(a)/b}}
+#' \item{\code{a/lazy(b)}}
+#' }
+#' 
 #' @rdname spec
-contains_lazy_import = function (expr) {
+throw_unusual_lazy_import = function (expr) {
     if (! is.call(expr)) {
-        FALSE
-    } else if (is_lazy_import(expr)) {
-        TRUE
-    } else {
-        FALSE
+        return(invisible())
     }
-    # if (! is.call(expr)) {
-    #     FALSE
-    # } else if (is_lazy_import(expr)) {
-    #     TRUE
-    # } else if (expr[[1L]] %==% quote(`[`)) {
-    #     contains_lazy_import(expr[[2L]])
-    # } else if (expr[[1L]] %==% quote(`/`)) {
-    #     contains_lazy_import(expr[[2L]]) || contains_lazy_import(expr[[3L]])
-    # } else {
-    #     FALSE
-    # }
+
+    if (expr[[1L]] %==% quote(`[`)) {
+        if (is_lazy_import(expr[[2L]])) {
+            throw('lazy() must wrap the whole declaration, as in lazy(name[attach_list]), found in {expr;"}')
+        }
+        throw_unusual_lazy_import(expr[[2L]])
+        # throw('expression {expr;"} is an anti-pattern; try {expr[[2]]}')
+    } else if (expr[[1L]] %==% quote(`/`)) {
+        for (ex in as.list(expr[-1L])) {
+            if (is_lazy_import(ex)) {
+                throw('lazy() must be the outermost call of a declaration (e.g. lazy(a/b)), found in {expr;"}')
+            }
+            throw_unusual_lazy_import(ex)            
+        }
+    }
 }
+
+# #' @return \code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
+# #' appears anywhere in the declaration expression \code{expr}. It only descends
+# #' into the positions that can hold a spec (the operands of \code{/} and the
+# #' first operand of \code{[}), so empty arguments in attach lists are never
+# #' touched.
+# #' @rdname spec
+# contains_lazy_import = function (expr) {
+#     if (! is.call(expr)) {
+#         FALSE
+#     } else if (is_lazy_import(expr)) {
+#         TRUE
+#     } else {
+#         FALSE
+#     }
+#     # if (! is.call(expr)) {
+#     #     FALSE
+#     # } else if (is_lazy_import(expr)) {
+#     #     TRUE
+#     # } else if (expr[[1L]] %==% quote(`[`)) {
+#     #     contains_lazy_import(expr[[2L]])
+#     # } else if (expr[[1L]] %==% quote(`/`)) {
+#     #     contains_lazy_import(expr[[2L]]) || contains_lazy_import(expr[[3L]])
+#     # } else {
+#     #     FALSE
+#     # }
+# }
 
 #' @param spec named list of information the parser constructed from a given
 #' spec expression
@@ -233,6 +267,7 @@ spec_name = function (spec) {
 }
 
 parse_spec_impl = function (expr) {
+    # throw_unusual_lazy_import(expr)
     if (is.name(expr)) {
         if (expr %==% quote(.)) {
             list(prefix = '.', name = '__init__')
