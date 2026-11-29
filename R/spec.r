@@ -129,10 +129,10 @@ strip_and_parse_lazy_import = function (expr) {
 #' declared import expression \code{expr} or anti-patterns. It only descends into the 
 #' positions that can hold a spec. Here are the list of anti-patterns to be detected by
 #' this function: 
-#' \describe{
-#' \item{\code{lazy(name)[attach_list]}}
-#' \item{\code{lazy(a)/b}}
-#' \item{\code{a/lazy(b)}}
+#' \itemize{
+#' \item \code{lazy(name)[attach_list]}
+#' \item \code{lazy(a)/b}
+#' \item \code{a/lazy(b)}
 #' }
 #' 
 #' @rdname spec
