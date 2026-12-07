@@ -5,7 +5,7 @@
 \alias{parse_spec}
 \alias{is_lazy_import}
 \alias{strip_and_parse_lazy_import}
-\alias{contains_lazy_import}
+\alias{throw_unusual_lazy_import}
 \alias{mod_spec}
 \alias{pkg_spec}
 \alias{baler_spec}
@@ -18,7 +18,7 @@ is_lazy_import(expr)
 
 strip_and_parse_lazy_import(expr)
 
-contains_lazy_import(expr)
+throw_unusual_lazy_import(expr)
 
 mod_spec(spec, ...)
 
@@ -62,11 +62,15 @@ Abstract Syntax Tree (AST), leaving the expected and valid declared import
 expression only. It rejects a (1) \code{lazy()} call that does not have exactly one 
 unnamed argument, and (2) any \code{lazy()} that is not the outermost call.
 
-\code{contains_lazy_import} returns \code{TRUE} if \code{lazy()}
-appears anywhere in the declaration expression \code{expr}. It only descends
-into the positions that can hold a spec (the operands of \code{/} and the
-first operand of \code{[}), so empty arguments in attach lists are never
-touched.
+\code{throw_unusual_lazy_import} throws an error against detected unusual 
+declared import expression \code{expr} or anti-patterns. It only descends into the 
+positions that can hold a spec. Here are the list of anti-patterns to be detected by
+this function: 
+\itemize{
+\item \code{lazy(name)[attach_list]}
+\item \code{lazy(a)/b}
+\item \code{a/lazy(b)}
+}
 }
 \description{
 Parse a mod or pkg spec expression passed to \code{use}
