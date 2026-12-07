@@ -4,14 +4,11 @@
 \alias{baler_cache}
 \alias{baler_root_exists}
 \alias{baler-spec}
-\alias{baler_spec_parser}
 \title{Autonomous `baler` modules spec parser}
 \usage{
 baler_cache
 
 baler_root_exists(root, search_paths)
-
-baler_spec_parser(spec, root, name, prefix, alias, search_paths, lazy = FALSE)
 }
 \description{
 Autonomous `baler` modules spec parser
