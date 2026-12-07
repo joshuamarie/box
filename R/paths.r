@@ -274,22 +274,15 @@ mod_search_path = function (caller) {
 #' @rdname paths
 baler_mod_search_path = function (caller) {
     if (is.null(baler_cache[['.search_path']])) {
-        lib = Sys.getenv('BALER_LIB')
-        mod_dir = if (nzchar(lib)) {
-            lib
-        } else {
+        lib = Sys.getenv('BALER_LIB') %||% 
             file.path(
                 Sys.getenv('USERPROFILE') %||% Sys.getenv('HOME'),
                 '.baler',
                 'modules'
-            )
-        }
+            ) %||%
+            character(0)
 
-        baler_cache[['.search_path']] = if (dir.exists(mod_dir)) {
-            mod_dir
-        } else {
-            character(0L)
-        }
+        baler_cache[['.search_path']] = lib
     }
 
     baler_cache[['.search_path']]
