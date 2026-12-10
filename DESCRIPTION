@@ -1,6 +1,6 @@
 Package: box
 Title: Write Reusable, Composable and Modular R Code
-Version: 1.2.3.261119
+Version: 1.2.3.261119.1
 Config/baler/support: true
 Authors@R: c(
         person(
