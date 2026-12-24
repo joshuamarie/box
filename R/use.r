@@ -384,30 +384,22 @@ load_and_register = function (spec, info, caller) {
 
 #' @rdname importing
 lazy_import = function (spec, info, caller) {
-    force(info)
-    force(caller)
     check_lazy_target(info)
+    register_lazy_import(spec, info, caller) 
+}
 
-    exports_cache = new.env()
-    import_when_used = function () {
-        if (is.null(exports_cache$exports)) {
-            mod_exports = lazy_exports(spec, info, caller)
-            attach_list(spec, names(mod_exports))
-            exports_cache$exports = mod_exports
-        }
-        exports_cache$exports
-    }
-
-    # Same condition as in `assign_alias`
+register_lazy_import = function (spec, info, caller) {
+    delayedAssign('used_import', import_when_used(spec, info, caller))
+    
+    # Same condition as in `assign_alias`    
     if (is.null(spec$attach) || spec$explicit) {
-        bind_attached(spec$alias, export_name = NULL, import_env = caller, import_when_used = import_when_used)
+        bind_attached(spec$alias, export_name = NULL, import_env = caller, mod_exports = used_import)
     }
-
     if (! is.null(spec$attach)) {
         import_env = find_import_env(caller, spec, info, mod_ns = NULL)
 
         for (i in seq_along(spec$attach)) {
-            bind_attached(names(spec$attach)[i], spec$attach[[i]], import_env, import_when_used)
+            bind_attached(names(spec$attach)[i], spec$attach[[i]], import_env, used_import)
         }
     }
 }
@@ -428,20 +420,26 @@ check_lazy_target = function (info) {
     }
 }
 
-bind_attached = function (alias, export_name, import_env, import_when_used) {
-    force(alias)
+bind_attached = function (alias, export_name, import_env, mod_exports) {
+    # force(alias)
     force(export_name)
+  
+    delayedAssign('<lazy-import>', promise(export_name, mod_exports))
+    delayedAssign(alias, `<lazy-import>`, assign.env = import_env)
+}
 
-    promise = function () {
-        mod_exports = import_when_used()
-        if (is.null(export_name)) {
-            mod_exports
-        } else {
-            env_get(mod_exports, export_name)
-        }
+promise = function (export_name, mod_exports) {
+    if (is.null(export_name)) {
+        mod_exports
+    } else {
+        env_get(mod_exports, export_name)
     }
+}
 
-    delayedAssign(alias, promise(), assign.env = import_env)
+import_when_used = function (spec, info, caller) {
+    mod_exports = lazy_exports(spec, info, caller)
+    attach_list(spec, names(mod_exports))
+    mod_exports
 }
 
 #' @param mod_ns the module namespace environment of the newly loaded module
