@@ -385,16 +385,13 @@ load_and_register = function (spec, info, caller) {
 #' @rdname importing
 lazy_import = function (spec, info, caller) {
     check_lazy_target(info)
-    register_lazy_import(spec, info, caller) 
-}
-
-register_lazy_import = function (spec, info, caller) {
     delayedAssign('used_import', import_when_used(spec, info, caller))
     
     # Same condition as in `assign_alias`    
     if (is.null(spec$attach) || spec$explicit) {
         bind_attached(spec$alias, export_name = NULL, import_env = caller, mod_exports = used_import)
     }
+    
     if (! is.null(spec$attach)) {
         import_env = find_import_env(caller, spec, info, mod_ns = NULL)
 
@@ -430,6 +427,7 @@ bind_attached = function (alias, export_name, import_env, mod_exports) {
 
 promise = function (export_name, mod_exports) {
     if (is.null(export_name)) {
+        # Intended to bring the whole environment
         mod_exports
     } else {
         env_get(mod_exports, export_name)
@@ -438,8 +436,21 @@ promise = function (export_name, mod_exports) {
 
 import_when_used = function (spec, info, caller) {
     mod_exports = lazy_exports(spec, info, caller)
-    attach_list(spec, names(mod_exports))
+    check_attach_names(spec, names(mod_exports))    
     mod_exports
+}
+
+check_attach_names = function (spec, exports) {
+    name_spec = spec$attach
+    any_is_missing = any((what = ! name_spec %in% exports))
+    
+    if (any_is_missing) {
+        missing = name_spec[what]
+        throw(
+            'name{s} {missing;"} not exported by {spec_name(spec);"}',
+            s = if (length(missing) > 1L) 's' else ''
+        )
+    }
 }
 
 #' @param mod_ns the module namespace environment of the newly loaded module
